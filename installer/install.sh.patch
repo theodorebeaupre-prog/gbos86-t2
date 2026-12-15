@@ -1,0 +1,114 @@
+--- a/usb/install.sh
++++ b/usb/install.sh
+@@ -6,7 +6,7 @@
+ #   p2 GBOSSYS     12 GiB FAT32: gbos/ as on the stick (super.img, hook.sh, firmware, ...)
+ #   p3 GBOS_META   64 MiB ext4: Android /metadata
+ #   p4 GBOS_DATA   rest   ext4: Android /data
+-# Nothing is written until the disk's serial number is typed (eMMC: the MMC serial, or its CID if that is empty or zero; SATA: the drive's serial). Every copied file is checked with
++# The installer asks for confirmation before writing to the target disk. Every copied file is checked with
+ # sha256 after being read back from the disk. Never returns: powers off or waits on failure.
+ 
+ I=$G/installer
+@@ -133,8 +133,9 @@
+ [ -b "$EFIPART" ] || EFIPART=/dev/$(ls /sys/class/block/$STICKDISK | grep -m1 "^${STICKDISK}p\?1$")
+ mkdir -p /mnt/stickefi && mount -t vfat -o ro $EFIPART /mnt/stickefi 2>/dev/null \
+   || die "cannot mount the stick's EFI partition ($EFIPART)"
++[ -s "$G/mac-t2-installer/BOOTX64.EFI" ] || die "Missing Mac T2 bootloader"
+ KERNEL=""
+-for k in /mnt/stickefi/EFI/gbos/BOOTX64.EFI /mnt/stickefi/EFI/gbos86/BOOTX64.EFI /mnt/stickefi/EFI/BOOT/BOOTX64.EFI /gbos/EFI/BOOT/BOOTX64.EFI $G/../EFI/BOOT/BOOTX64.EFI; do
++for k in "$G/mac-t2-installer/BOOTX64.EFI" /mnt/stickefi/EFI/gbos/BOOTX64.EFI /mnt/stickefi/EFI/gbos86/BOOTX64.EFI /mnt/stickefi/EFI/BOOT/BOOTX64.EFI /gbos/EFI/BOOT/BOOTX64.EFI $G/../EFI/BOOT/BOOTX64.EFI; do
+   [ -f "$k" ] && KERNEL="$k" && break
+ done
+ [ -f "$KERNEL" ] || die "missing EFI/BOOT/BOOTX64.EFI on the stick's EFI partition"
+@@ -296,9 +297,15 @@
+   say "  1) Update it: keep apps, accounts and settings; save its logs to this stick"
+   say "  2) Reinstall: ERASE the disk and install from scratch"
+   say "  3) Only save its logs to this stick (nothing on the disk is changed)"
++  say "  4) Quick peripherals update (keeps your data)"
+   say "  anything else: cancel"
+   ask "choice> "
+-  case "$REPLY" in 1) ACTION=update;; 2) ACTION=install;; 3) ACTION=logs;; *) halt_here "Cancelled. Nothing was written.";; esac
++  case "$REPLY" in 1) ACTION=update;; 2) ACTION=install;; 3) ACTION=logs;; 4) ACTION=wifi_auth;; *) halt_here "Cancelled. Nothing was written.";; esac
++fi
++if [ "$ACTION" = wifi_auth ]; then
++  [ -f "$G/mac-t2-installer/quick-update.sh" ] || die "quick update script missing"
++  . "$G/mac-t2-installer/quick-update.sh"
++  die "quick update returned"
+ fi
+ # ACTION=logs (menu choice 3, or ACTION=logs in gbos.cfg): read-only on the internal disk, takes seconds.
+ # LOG_BOOTS in gbos.cfg = how many of the installed system's last boots to copy (default 3).
+@@ -326,8 +333,15 @@
+   # A dual-boot install keeps its kernel in the machine's own EFI partition as EFI/gbos86/BOOTX64.EFI. An EFI partition that is not ours
+   # (not labelled GBOS_EFI) without that file is some other OS's: never write to it.
+   # An update that replaced the kernel in place (no room for two on a small ESP) and lost power can leave EFI/gbos86 without it.
+-  SHARED_EFI=0; [ -f /mnt/nefi/EFI/gbos86/BOOTX64.EFI ] || [ -d /mnt/nefi/EFI/gbos86 ] && SHARED_EFI=1
+-  [ "$NEFI" = "$(findfs LABEL=GBOS_EFI 2>/dev/null)" ] || [ $SHARED_EFI = 1 ] || die "$NEFI is not a gbOS86 EFI partition (no EFI/gbos86/BOOTX64.EFI); nothing was changed"
++  SHARED_EFI=0
++  if [ -d /mnt/nefi/EFI/gbos86 ]; then
++    SHARED_EFI=1
++  elif cmp -s "$KERNEL" /mnt/nefi/EFI/BOOT/BOOTX64.EFI; then
++    # The USB EFI partition can have the same label as the SSD EFI partition.
++    say "Verified the installed gbOS86 T2 bootloader on $NEFI."
++  elif [ "$NEFI" != "$(findfs LABEL=GBOS_EFI 2>/dev/null)" ]; then
++    die "$NEFI has no recognized gbOS86 bootloader; nothing was changed"
++  fi
+   say "Saving the installed system's logs to the stick (gbos/logs/boot-$N/nvme-logs) ..."
+   save_logs /mnt/nsys/gbos 3
+   # Which system sets: the stick's and the installed one (seq, Google build, commit). Refuse an older Google build over a newer one:
+@@ -586,14 +600,11 @@
+   fi
+   say ""
+   say "EVERYTHING ON THIS DISK WILL BE ERASED (Windows, files, all partitions)."
+-  say "To continue, type the serial number exactly as shown. Anything else cancels."
+-  CONFIRM=$(sed -n 's/.*gbos_install_confirm=\([^ ]*\).*/\1/p' /proc/cmdline)
+-  if [ -n "$CONFIRM" ]; then
+-    REPLY=$CONFIRM; say "(serial taken from the kernel command line: $REPLY)"
+-  else
+-    ask "serial> "
+-  fi
+-  [ "$REPLY" = "$SERIAL" ] || halt_here "Cancelled. Nothing was written to $TD."
++  say "Target: $MODEL ($TD, ${GB} GB)"
++  say "Type ERASE to erase this disk and install gbOS86. Anything else cancels."
++  CONFIRM=
++  ask "Confirmation> "
++  [ "$REPLY" = ERASE ] || halt_here "Cancelled. Nothing was written to $TD."
+ 
+   # Keep the old install's recent logs (best effort) before they're erased.
+   if [ -n "$NSYS" ] && mkdir -p /mnt/oldsys && mount -t vfat -o ro $NSYS /mnt/oldsys 2>/dev/null; then
+@@ -618,7 +629,26 @@
+ EOF
+   blockdev --rereadpt $TD 2>/dev/null; sleep 2; mdev -s
+   case $T in *[0-9]) P=${TD}p;; *) P=$TD;; esac   # nvme0n1p1, mmcblk0p1, sda1
+-  for i in 1 2 3 4; do [ -b $P$i ] || { sleep 2; mdev -s; }; [ -b $P$i ] || die "partition $P$i did not appear"; done
++  for i in 1 2 3 4; do
++    part=${P}${i}
++    sys="/sys/class/block/${part##*/}"
++    [ -r "$sys/dev" ] || sleep 2
++    [ -r "$sys/dev" ] || die "partition $part did not appear in sysfs"
++    numbers=$(cat "$sys/dev") || die "cannot read device numbers for $part"
++    node="$part.gbos-new"
++    rm -f "$node"
++    mknod -m 0600 "$node" b "${numbers%:*}" "${numbers#*:}" || die "cannot recreate $part"
++    mv -f "$node" "$part" || die "cannot replace stale node $part"
++    actual=$(blockdev --getsize64 "$part") || die "cannot read size of $part"
++    case $i in
++      1) expected=$((512 * 1024 * 1024));;
++      2) expected=$((12 * 1024 * 1024 * 1024));;
++      3) expected=$((64 * 1024 * 1024));;
++      4) expected=$(( $(cat "$sys/size") * 512 ));;
++    esac
++    log "partition $part ($numbers): $actual bytes, expected $expected"
++    [ "$actual" = "$expected" ] || die "partition $part has the wrong size; stopped before formatting"
++  done
+   tool sfdisk -l $TD >> $L/install.log 2>&1
+ 
+   say "Formatting ..."
+@@ -715,7 +745,7 @@
+   _tot=$(stat -c %s "$_src" 2>/dev/null || echo 0)
+   _tot_mb=$(( _tot / 1048576 ))
+   [ $_tot_mb -eq 0 ] && _tot_mb=1
+-  dd if="$_src" of="$_dst" bs=4M conv=fsync 2>/dev/null &
++  dd if="$_src" of="$_dst" bs=4M conv=fsync 2>>"$L/install.log" &
+   _pid=$!
+   _lastq=
+   while kill -0 $_pid 2>/dev/null; do

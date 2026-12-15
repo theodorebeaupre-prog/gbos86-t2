@@ -1,0 +1,25 @@
+diff --git a/kernel/build_kernel.sh b/kernel/build_kernel.sh
+index 12d2365..dd86469 100644
+--- a/kernel/build_kernel.sh
++++ b/kernel/build_kernel.sh
+@@ -83,6 +83,7 @@ P=/host/kernel/max98390 sh /host/kernel/max98390/apply.sh
+ cp /cfg/base.config /build/out/.config
+ python3 /host/kernel/configure_whl.py --generic /build/out/.config /build/out/.config.new
+ cp /build/out/.config.new /build/out/.config
++/build/src/scripts/config --file /build/out/.config --enable STAGING --enable T2BCE_CORE --enable T2BCE_DMA --enable T2BCE_VHCI --enable APPLE_GMUX --enable VGA_SWITCHEROO --enable BACKLIGHT_CLASS_DEVICE
+ /build/src/scripts/config --file /build/out/.config \\
+   --set-str CMDLINE "\$(cat /host/kernel/isa_emu_patch/generic_cmdline.txt)" \\
+   --set-str INITRAMFS_SOURCE ""
+diff --git a/kernel/configure_whl.py b/kernel/configure_whl.py
+index 6ea9c7f..5da3b7f 100644
+--- a/kernel/configure_whl.py
++++ b/kernel/configure_whl.py
+@@ -11,7 +11,7 @@ import re
+ import sys
+ 
+ OVERRIDES = {
+-    'LOCALVERSION': '"-gbos-whl"', 'LOCALVERSION_AUTO': 'n',
++    'LOCALVERSION': '"-gbos-whl-t2"', 'LOCALVERSION_AUTO': 'n',
+     # Gen9.5 graphics: xe.ko only supports Gen12+, so build i915.
+     'DRM_I915': 'm', 'DRM_SIMPLEDRM': 'y', 'SYSFB_SIMPLEFB': 'y',
+     # Let rebuilt modules use any export (GBRUNCH found the trimmed list too small).

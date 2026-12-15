@@ -1,0 +1,18 @@
+--- a/usb/hwdetect.sh
++++ b/usb/hwdetect.sh
+@@ -876,7 +876,15 @@
+   [ -f $G/gbos.cfg ] && [ "$HWDETECT" = 0 ] && { log "hwdetect: disabled (HWDETECT=0)"; return 0; }
+   [ -d $G/firmware ] && echo -n $G/firmware > $GBOS_FWPATH
+   if gbos_modules_mount && gbos_modopts; then
++    if [ -s "$G/kmod/mac-battery/sbs.ko" ] && { ls /sys/bus/acpi/devices/ACPI0001:* >/dev/null 2>&1; }; then
++      [ -d /sys/module/sbshc ] || insmod "$G/kmod/mac-battery/sbshc.ko" || log "hwdetect: Apple battery controller load failed"
++      [ -d /sys/module/sbs ] || insmod "$G/kmod/mac-battery/sbs.ko" || log "hwdetect: Apple battery driver load failed"
++    fi
+     gbos_load_soundwire_codecs "before coldplug"
++    if grep -q 'pci:v000014E4d00004464sv0000106B' /sys/bus/pci/devices/*/modalias 2>/dev/null; then
++      modprobe -q brcmfmac-wcc && log "hwdetect: preloaded Broadcom WCC for Apple BCM4364" \
++        || log "hwdetect: Broadcom WCC preload failed"
++    fi
+     if gbos_coldplug; then gbos_preload_usb_net; gbos_wait_devices ${1:-15}; gbos_modcache_save; fi
+   fi
+   # The brightness keys/backlight need acpi_video when the panel has no native backlight.
